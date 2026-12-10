@@ -45,13 +45,14 @@ impl MangaDex {
         ExtensionMetadata {
             id: "mangadex".to_string(),
             name: "MangaDex".to_string(),
-            version: ext_version!("0.1.3"),
+            version: ext_version!("0.1.4"),
             base_url: "https://api.mangadex.org".to_string(),
             language: "multi".to_string(),
             nsfw: false,
             unrestricted_http: false,
             mihon_source_id: Some(2499283573021220255_i64),
             rate_limit: None,
+            identify_client: true,
             ..Default::default()
         }
     }
