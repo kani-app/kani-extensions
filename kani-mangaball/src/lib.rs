@@ -19,7 +19,7 @@ use wit_types::{
 
 kani_shared::guest_alloc!();
 
-const BASE_URL: &str = "https://mangaball.com";
+const BASE_URL: &str = "https://mangaball.net";
 const COVER_BASE: &str = "https://bulbasaur.poke-black-and-white.net/covers/";
 const LANGUAGE: &str = "en";
 const MAX_PAGE_SIZE: i32 = 100;
@@ -158,7 +158,7 @@ impl MangaBall {
         ExtensionMetadata {
             id: "mangaball".to_string(),
             name: "Manga Ball".to_string(),
-            version: ext_version!("1.0.0"),
+            version: ext_version!("1.0.1"),
             base_url: BASE_URL.to_string(),
             language: LANGUAGE.to_string(),
             nsfw: false,
@@ -166,7 +166,7 @@ impl MangaBall {
             mihon_source_id: Some(1448906013733277368_i64),
             languages: vec![LANGUAGE.to_string()],
             description: Some(
-                "Manga Ball (mangaball.com): an aggregator carrying most popular manga, manhwa \
+                "Manga Ball (mangaball.net): an aggregator carrying most popular manga, manhwa \
                  and manhua, collected from many other sites. English chapters only."
                     .to_string(),
             ),
