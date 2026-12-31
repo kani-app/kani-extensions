@@ -45,7 +45,7 @@ impl MangaDex {
         ExtensionMetadata {
             id: "mangadex".to_string(),
             name: "MangaDex".to_string(),
-            version: ext_version!("0.1.4"),
+            version: ext_version!("0.1.5"),
             base_url: "https://api.mangadex.org".to_string(),
             language: "multi".to_string(),
             nsfw: false,
@@ -639,7 +639,9 @@ impl MangaExtension for MangaDex {
         let rows = extract::json(None, &bp)?;
         let count = rows.rows_len();
         if count == 0 {
-            return Err(ExtensionError::unknown("No pages found".into()));
+            return Err(ExtensionError::content_unavailable(
+                "MangaDex does not host this chapter".into(),
+            ));
         }
 
         Ok(Chapter {

@@ -13,8 +13,9 @@ use kani_shared::ast::{BlueprintBuilder, Expr};
 use kani_shared::bindings::exports::kani::extension::manga_provider::Guest;
 use kani_shared::host_abi::{HttpRequest, JsonHandle, extract, prefs};
 use kani_shared::{
-    ExtensionError, ExtensionMetadata, ExtensionResult, FilterGroups, MangaExtension, MangaStatus,
-    bindings, ext_version, filter_list, to_shared_filters, types::ActiveFilter, wit_types,
+    ExtensionError, ExtensionMetadata, ExtensionResult, FilterGroups, HTTP_STATUS_ERR_PREFIX,
+    MangaExtension, MangaStatus, bindings, classify_status_error, ext_version, filter_list, http,
+    to_shared_filters, types::ActiveFilter, wit_types,
 };
 use wit_types::{
     Chapter, ChapterInfo, ChapterList, MangaInfo, MangaList, MangaListItem, Page, PreferenceSpec,
@@ -69,12 +70,28 @@ fn split_chapter_id<'a>(manga_id: &'a str, chapter_id: &'a str) -> (&'a str, &'a
     chapter_id.split_once('/').unwrap_or((manga_id, chapter_id))
 }
 
+fn status_error(resp: &http::Response) -> Option<ExtensionError> {
+    if (200..300).contains(&resp.status) {
+        return None;
+    }
+    let retry_after = resp
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
+        .map(|(_, value)| value.trim())
+        .unwrap_or_default();
+    classify_status_error(&format!(
+        "{HTTP_STATUS_ERR_PREFIX}{}:{retry_after}",
+        resp.status
+    ))
+}
+
 /// Long series list thousands of uploads, more than the declarative evaluator's step budget
 /// allows, so chapter lists are parsed here instead.
 fn fetch_json(req: HttpRequest) -> ExtensionResult<Value> {
     let resp = req.send()?;
-    if !(200..300).contains(&resp.status) {
-        return Err(ExtensionError::network(format!("HTTP {}", resp.status)));
+    if let Some(error) = status_error(&resp) {
+        return Err(error);
     }
     kani_shared::serde_json::from_slice(&resp.body)
         .map_err(|e| ExtensionError::parse(format!("invalid JSON: {e}")))
@@ -94,7 +111,7 @@ impl Atsumaru {
         ExtensionMetadata {
             id: "atsumaru".to_string(),
             name: "Atsumaru".to_string(),
-            version: ext_version!("1.0.0"),
+            version: ext_version!("1.0.1"),
             base_url: BASE_URL.to_string(),
             language: "en".to_string(),
             nsfw: false,
@@ -347,7 +364,7 @@ impl MangaExtension for Atsumaru {
         let page = doc
             .get("mangaPage")
             .filter(|p| p.is_object())
-            .ok_or_else(|| ExtensionError::parse(format!("no title {manga_id}")))?;
+            .ok_or_else(|| ExtensionError::not_found(format!("no title {manga_id}")))?;
         let text = |v: &Value, key: &str| {
             v.get(key)
                 .and_then(Value::as_str)
