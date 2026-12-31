@@ -8,9 +8,9 @@ compile_error!(
 use kani_shared::bindings::exports::kani::extension::manga_provider::Guest;
 use kani_shared::host_abi::{HttpRequest, JsonHandle, prefs};
 use kani_shared::{
-    ExtensionError, ExtensionMetadata, ExtensionResult, MangaExtension, MangaStatus, bindings,
-    decode_manga_id, encode_manga_id, ext_version, to_shared_filters, types::ActiveFilter,
-    wit_types,
+    ExtensionError, ExtensionMetadata, ExtensionResult, HTTP_STATUS_ERR_PREFIX, MangaExtension,
+    MangaStatus, bindings, classify_status_error, decode_manga_id, encode_manga_id, ext_version,
+    http, to_shared_filters, types::ActiveFilter, wit_types,
 };
 use wit_types::{
     Chapter, ChapterInfo, ChapterList, MangaInfo, MangaList, MangaListItem, Page, PreferenceSpec,
@@ -19,6 +19,32 @@ use wit_types::{
 kani_shared::guest_alloc!();
 
 const CUBARI_BASE: &str = "https://cubari.moe";
+
+fn status_error(resp: &http::Response) -> Option<ExtensionError> {
+    if (200..300).contains(&resp.status) {
+        return None;
+    }
+    let retry_after = resp
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
+        .map(|(_, value)| value.trim())
+        .unwrap_or_default();
+    classify_status_error(&format!(
+        "{HTTP_STATUS_ERR_PREFIX}{}:{retry_after}",
+        resp.status
+    ))
+}
+
+fn fetch_json(url: &str) -> ExtensionResult<JsonHandle> {
+    let resp = HttpRequest::get(url)
+        .header("User-Agent", "kani-cubari/0.1")
+        .send()?;
+    if let Some(error) = status_error(&resp) {
+        return Err(error);
+    }
+    JsonHandle::parse(&resp.body)
+}
 
 pub struct Cubari;
 
@@ -31,7 +57,7 @@ impl Cubari {
         ExtensionMetadata {
             id: "cubari".to_string(),
             name: "Cubari".to_string(),
-            version: ext_version!("0.1.2"),
+            version: ext_version!("0.1.3"),
             base_url: CUBARI_BASE.to_string(),
             language: "multi".to_string(),
             nsfw: false,
@@ -40,13 +66,6 @@ impl Cubari {
             rate_limit: None,
             ..Default::default()
         }
-    }
-
-    /// Fetch and parse a manifest from a raw URL.
-    fn fetch_manifest(url: &str) -> ExtensionResult<JsonHandle> {
-        HttpRequest::get(url)
-            .header("User-Agent", "kani-cubari/0.1")
-            .send_json_handle()
     }
 
     /// Reads manifest URLs from the stored preference (JSON array).
@@ -71,9 +90,7 @@ impl Cubari {
             group_value.to_string()
         };
 
-        let json = HttpRequest::get(&fetch_url)
-            .header("User-Agent", "kani-cubari/0.1")
-            .send_json_handle()?;
+        let json = fetch_json(&fetch_url)?;
 
         let count = json.array_len("/data").or_else(|| json.array_len(""));
         let (ptr, src_ptr) = if json.array_len("/data").is_some() {
@@ -207,7 +224,7 @@ impl MangaExtension for Cubari {
         let manga = Self::manifest_urls()
             .into_iter()
             .filter_map(|url| {
-                let json = Self::fetch_manifest(&url).ok()?;
+                let json = fetch_json(&url).ok()?;
                 let title = json.get_str("/title").unwrap_or_else(|| url.clone());
                 let cover_url = json.get_str("/cover");
                 Some(MangaListItem {
@@ -236,7 +253,7 @@ impl MangaExtension for Cubari {
         let manga = Self::manifest_urls()
             .into_iter()
             .filter_map(|url| {
-                let json = Self::fetch_manifest(&url).ok()?;
+                let json = fetch_json(&url).ok()?;
                 let title = json.get_str("/title").unwrap_or_else(|| url.clone());
                 if !title.to_lowercase().contains(&q) {
                     return None;
@@ -259,7 +276,7 @@ impl MangaExtension for Cubari {
 
     fn get_manga_details(&self, manga_id: &str) -> ExtensionResult<MangaInfo> {
         let url = decode_manga_id(manga_id);
-        let json = Self::fetch_manifest(&url)?;
+        let json = fetch_json(&url)?;
 
         Ok(MangaInfo {
             id: manga_id.to_string(),
@@ -283,7 +300,7 @@ impl MangaExtension for Cubari {
         _sort: Option<String>,
     ) -> ExtensionResult<ChapterList> {
         let url = decode_manga_id(manga_id);
-        let json = Self::fetch_manifest(&url)?;
+        let json = fetch_json(&url)?;
 
         let mut chapters: Vec<ChapterInfo> = json
             .object_keys("/chapters")
@@ -333,7 +350,7 @@ impl MangaExtension for Cubari {
         let manifest_url = &raw_chapter_id[..sep];
         let ch_key = &raw_chapter_id[sep + 1..];
 
-        let json = Self::fetch_manifest(manifest_url)?;
+        let json = fetch_json(manifest_url)?;
 
         let ch = json
             .object_get("/chapters", ch_key)
